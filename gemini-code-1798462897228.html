@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>VisioTerrain AR — Maison 3D à l'échelle 1:1</title>
+  <style>
+    :root {
+      --bg: rgba(15, 23, 42, 0.82);
+      --border: rgba(148, 163, 184, 0.25);
+      --accent: #38bdf8;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { overflow: hidden; background: #0f172a; color: var(--text); touch-action: none; }
+    #canvas-container { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+
+    /* Barre supérieure */
+    .top-bar {
+      position: fixed;
+      top: 12px; left: 12px; right: 12px;
+      display: flex; justify-content: space-between; align-items: center;
+      pointer-events: none; z-index: 20; gap: 8px;
+    }
+    .badge {
+      pointer-events: auto;
+      background: var(--bg); backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 12px;
+      font-size: 13px; display: flex; align-items: center; gap: 8px;
+    }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; }
+    .status-dot.warn { background: #f59e0b; }
+
+    /* Bouton toggle du panneau */
+    #toggle-ui {
+      pointer-events: auto;
+      background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); backdrop-filter: blur(12px);
+      padding: 9px 14px; border-radius: 12px; font-weight: 600; font-size: 13px;
+      cursor: pointer;
+    }
+
+    /* Panneau de contrôle */
+    #panel {
+      position: fixed; left: 12px; right: 12px; bottom: 72px;
+      max-width: 420px; margin: 0 auto;
+      background: var(--bg); backdrop-filter: blur(16px);
+      border: 1px solid var(--border); border-radius: 16px;
+      padding: 16px; z-index: 20;
+      display: flex; flex-direction: column; gap: 14px;
+      max-height: 62vh; overflow-y: auto;
+      transition: transform 0.25s ease, opacity 0.25s ease;
+    }
+    #panel.hidden { opacity: 0; pointer-events: none; transform: translateY(20px); }
+
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      flex: 1; min-width: 110px;
+      background: rgba(255,255,255,0.08); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; font-size: 13px; font-weight: 600;
+      cursor: pointer; text-align: center;
+    }
+    .btn.primary { background: var(--accent); color: #0f172a; border-color: transparent; }
+    .btn.active { background: #0284c7; border-color: #7dd3fc; }
+    .btn-sm { padding: 7px 10px; font-size: 12px; min-width: auto; }
+
+    .control-group { display: flex; flex-direction: column; gap: 6px; }
+    .control-label {
+      display: flex; justify-content: space-between;
+      font-size: 12px; color: var(--muted);
+    }
+    .control-label strong { color: var(--text); }
+    input[type="range"] {
+      width: 100%; accent-color: var(--accent); height: 6px; border-radius: 4px;
+    }
+
+    input[type="file"] { display: none; }
+    #dimensions { font-size: 12px; color: #cbd5e1; text-align: center; }
+
+    /* Bouton AR WebXR */
+    #ar-button-custom {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      z-index: 30;
+      background: #22c55e; color: #052e16;
+      border: none; border-radius: 999px;
+      padding: 12px 24px; font-size: 14px; font-weight: 700;
+      box-shadow: 0 8px 24px rgba(34, 197, 94, 0.35);
+      cursor: pointer;
+    }
+    #ar-button-custom:disabled {
+      background: rgba(148, 163, 184, 0.35); color: #cbd5e1; box-shadow: none;
+    }
+
+    #toast {
+      position: fixed; top: 62px; left: 50%; transform: translateX(-50%);
+      background: rgba(2, 132, 199, 0.92); color: white;
+      padding: 8px 14px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      z-index: 25; pointer-events: none; opacity: 0; transition: opacity 0.3s;
+      white-space: nowrap;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+
+  <div id="canvas-container"></div>
+
+  <div class="top-bar">
+    <div class="badge">
+      <span id="ar-dot" class="status-dot warn"></span>
+      <span id="ar-status">Vérification AR…</span>
+    </div>
+    <button id="toggle-ui">Réglages</button>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="panel">
+    <div class="row">
+      <label class="btn primary" for="file-input">Importer .OBJ / .GLB</label>
+      <input id="file-input" type="file" accept=".obj,.glb,.gltf" />
+      <button id="btn-demo" class="btn">Maison démo</button>
+    </div>
+
+    <div id="dimensions">Aucun modèle chargé</div>
+
+    <div class="control-group">
+      <div class="control-label"><span>Échelle</span><strong id="val-scale">1:1 (Réel)</strong></div>
+      <div class="row">
+        <button class="btn btn-sm active" data-scale="1">1:1 Réel</button>
+        <button class="btn btn-sm" data-scale="0.1">1:10 Maquette</button>
+        <button class="btn btn-sm" data-scale="0.02">1:50 Plan</button>
+      </div>
+    </div>
+
+    <div class="control-group">
+      <div class="control-label"><span>Rotation (aligner sur piquet)</span><strong id="val-rot">0°</strong></div>
+      <input id="slider-rot" type="range" min="0" max="360" value="0" step="1" />
+    </div>
+
+    <div class="control-group">
+      <div class="control-label"><span>Hauteur / Terrain en pente</span><strong id="val-y">0.00 m</strong></div>
+      <input id="slider-y" type="range" min="-3" max="3" value="0" step="0.05" />
+    </div>
+
+    <div class="control-group">
+      <div class="control-label"><span>Opacité des murs (voir le réel)</span><strong id="val-opacity">100%</strong></div>
+      <input id="slider-opacity" type="range" min="0.15" max="1" value="1" step="0.05" />
+    </div>
+
+    <div class="control-group">
+      <div class="control-label"><span>Coupe horizontale (retirer le toit)</span><strong id="val-clip">Désactivée</strong></div>
+      <input id="slider-clip" type="range" min="0.5" max="12" value="12" step="0.1" />
+    </div>
+
+    <div class="row">
+      <button id="btn-eye" class="btn btn-sm">Vue œil (1,65 m)</button>
+      <button id="btn-reset" class="btn btn-sm">Replacer à l'origine</button>
+    </div>
+  </div>
+
+  <button id="ar-button-custom" disabled>Lancer la Réalité Augmentée</button>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    // ─── Scène & Rendu ─────────────────────────────────────────────
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f172a);
+
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.05, 500);
+    camera.position.set(12, 8, 14);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
+    renderer.localClippingEnabled = true; // Active le plan de coupe
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.5, 0);
+
+    // Lumières
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.1));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+    sun.position.set(15, 25, 10);
+    scene.add(sun);
+
+    // Grille de repère (masquée en AR)
+    const grid = new THREE.GridHelper(40, 40, 0x38bdf8, 0x1e293b);
+    scene.add(grid);
+
+    // Conteneur de la maison
+    const houseRoot = new THREE.Group();
+    scene.add(houseRoot);
+
+    // Plan de coupe vertical (pour masquer le toit)
+    const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 12);
+
+    // État
+    let currentScale = 1;
+    let elevationOffset = 0;
+    let baseAnchorPos = new THREE.Vector3(0, 0, 0);
+    let hitTestSource = null;
+    let hitTestSourceRequested = false;
+    let reticle = null;
+    let isPlacedInAR = false;
+
+    // ─── UI Helpers ────────────────────────────────────────────────
+    const toastEl = document.getElementById('toast');
+    function showToast(msg, duration = 3000) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      setTimeout(() => toastEl.classList.remove('show'), duration);
+    }
+
+    document.getElementById('toggle-ui').addEventListener('click', () => {
+      document.getElementById('panel').classList.toggle('hidden');
+    });
+
+    // ─── Double-face, opacité & coupe sur tout modèle chargé ──────
+    function prepareModelMaterials(object) {
+      object.traverse((child) => {
+        if (child.isMesh) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          const newMats = mats.map((m) => {
+            const mat = m ? m.clone() : new THREE.MeshStandardMaterial({ color: 0xe2e8f0 });
+            mat.side = THREE.DoubleSide; // Évite les murs invisibles vu de l'intérieur
+            mat.transparent = true;
+            mat.opacity = parseFloat(document.getElementById('slider-opacity').value);
+            mat.clippingPlanes = [clipPlane];
+            mat.needsUpdate = true;
+            return mat;
+          });
+          child.material = Array.isArray(child.material) ? newMats : newMats[0];
+        }
+      });
+    }
+
+    function setLoadedModel(object, name = 'Modèle') {
+      while (houseRoot.children.length > 0) houseRoot.remove(houseRoot.children[0]);
+
+      // Centrer en X/Z et poser le bas à Y=0
+      const box = new THREE.Box3().setFromObject(object);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+
+      object.position.x -= center.x;
+      object.position.z -= center.z;
+      object.position.y -= box.min.y;
+
+      prepareModelMaterials(object);
+      houseRoot.add(object);
+
+      document.getElementById('dimensions').textContent =
+        `${name} — L: ${size.x.toFixed(1)}m × P: ${size.z.toFixed(1)}m × H: ${size.y.toFixed(1)}m`;
+
+      showToast(`${name} chargé (double-face actif)`);
+    }
+
+    // ─── Maison de démonstration (avec murs épais & porte ouverte) ─
+    function buildDemoHouse() {
+      const group = new THREE.Group();
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85 });
+      const floorMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 });
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.8 });
+
+      const addBox = (w, h, d, x, y, z, mat) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        group.add(m);
+      };
+
+      // Dalle (8m × 6m)
+      addBox(8, 0.2, 6, 0, 0.1, 0, floorMat);
+      // Mur arrière
+      addBox(8, 2.7, 0.25, 0, 1.55, -2.875, wallMat);
+      // Mur gauche
+      addBox(0.25, 2.7, 6, -3.875, 1.55, 0, wallMat);
+      // Mur droit avec ouverture baie vitrée
+      addBox(0.25, 2.7, 1.6, 3.875, 1.55, -2.2, wallMat);
+      addBox(0.25, 2.7, 1.6, 3.875, 1.55, 2.2, wallMat);
+      addBox(0.25, 0.7, 2.8, 3.875, 2.55, 0, wallMat);
+      // Façade avant avec porte ouverte (2m de large pour marcher dedans)
+      addBox(3, 2.7, 0.25, -2.5, 1.55, 2.875, wallMat);
+      addBox(3, 2.7, 0.25, 2.5, 1.55, 2.875, wallMat);
+      addBox(2, 0.5, 0.25, 0, 2.65, 2.875, wallMat);
+      // Toit plat débordant
+      addBox(8.8, 0.3, 6.8, 0, 3.05, 0, roofMat);
+
+      setLoadedModel(group, 'Maison démo');
+    }
+
+    document.getElementById('btn-demo').addEventListener('click', buildDemoHouse);
+
+    // ─── Import de fichier local (.obj / .glb / .gltf) ─────────────
+    document.getElementById('file-input').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const ext = file.name.split('.').pop().toLowerCase();
+      const url = URL.createObjectURL(file);
+
+      if (ext === 'obj') {
+        const loader = new OBJLoader();
+        loader.load(url, (obj) => {
+          setLoadedModel(obj, file.name);
+          URL.revokeObjectURL(url);
+        }, undefined, (err) => {
+          console.error(err);
+          showToast('Erreur de lecture du .obj');
+        });
+      } else if (ext === 'glb' || ext === 'gltf') {
+        const loader = new GLTFLoader();
+        loader.load(url, (gltf) => {
+          setLoadedModel(gltf.scene, file.name);
+          URL.revokeObjectURL(url);
+        }, undefined, (err) => {
+          console.error(err);
+          showToast('Erreur de lecture du .glb/.gltf');
+        });
+      } else {
+        showToast('Format non supporté (.obj, .glb, .gltf)');
+      }
+    });
+
+    // ─── Contrôles (échelle, rotation, hauteur, opacité, coupe) ────
+    document.querySelectorAll('[data-scale]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-scale]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentScale = parseFloat(btn.dataset.scale);
+        houseRoot.scale.setScalar(currentScale);
+        document.getElementById('val-scale').textContent = btn.textContent;
+      });
+    });
+
+    document.getElementById('slider-rot').addEventListener('input', (e) => {
+      const deg = parseFloat(e.target.value);
+      houseRoot.rotation.y = THREE.MathUtils.degToRad(deg);
+      document.getElementById('val-rot').textContent = `${deg}°`;
+    });
+
+    document.getElementById('slider-y').addEventListener('input', (e) => {
+      elevationOffset = parseFloat(e.target.value);
+      houseRoot.position.y = baseAnchorPos.y + elevationOffset;
+      document.getElementById('val-y').textContent = `${elevationOffset.toFixed(2)} m`;
+    });
+
+    document.getElementById('slider-opacity').addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      document.getElementById('val-opacity').textContent = `${Math.round(val * 100)}%`;
+      houseRoot.traverse((child) => {
+        if (child.isMesh) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          mats.forEach((m) => { m.opacity = val; m.needsUpdate = true; });
+        }
+      });
+    });
+
+    document.getElementById('slider-clip').addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      clipPlane.constant = val;
+      document.getElementById('val-clip').textContent = val >= 11.9 ? 'Désactivée' : `${val.toFixed(1)} m`;
+    });
+
+    document.getElementById('btn-eye').addEventListener('click', () => {
+      camera.position.set(0, 1.65, 2.2);
+      controls.target.set(0, 1.6, -2.5);
+      controls.update();
+      showToast('Caméra placée à 1,65 m (hauteur d’œil)');
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      baseAnchorPos.set(0, 0, 0);
+      elevationOffset = 0;
+      document.getElementById('slider-y').value = 0;
+      document.getElementById('val-y').textContent = '0.00 m';
+      houseRoot.position.set(0, 0, 0);
+      isPlacedInAR = false;
+      showToast('Position réinitialisée');
+    });
+
+    // ─── WebXR (Réalité Augmentée Android Chrome) ──────────────────
+    const arBtn = document.getElementById('ar-button-custom');
+    const arStatus = document.getElementById('ar-status');
+    const arDot = document.getElementById('ar-dot');
+
+    reticle = new THREE.Mesh(
+      new THREE.RingGeometry(0.18, 0.24, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    reticle.matrixAutoUpdate = false;
+    reticle.visible = false;
+    scene.add(reticle);
+
+    let currentSession = null;
+
+    if ('xr' in navigator) {
+      navigator.xr.isSessionSupported('immersive-ar').then((supported) => {
+        if (supported) {
+          arStatus.textContent = 'AR WebXR prête';
+          arDot.classList.remove('warn');
+          arBtn.disabled = false;
+        } else {
+          arStatus.textContent = 'Mode aperçu 3D (AR non détectée)';
+        }
+      });
+    } else {
+      arStatus.textContent = 'Mode aperçu 3D (HTTPS/Chrome requis)';
+    }
+
+    arBtn.addEventListener('click', async () => {
+      if (currentSession) {
+        await currentSession.end();
+        return;
+      }
+      try {
+        const session = await navigator.xr.requestSession('immersive-ar', {
+          requiredFeatures: ['hit-test'],
+          optionalFeatures: ['dom-overlay'],
+          domOverlay: { root: document.body }
+        });
+        currentSession = session;
+        renderer.xr.setReferenceSpaceType('local');
+        await renderer.xr.setSession(session);
+
+        scene.background = null;
+        grid.visible = false;
+        arBtn.textContent = 'Quitter la RA';
+        showToast('Pointez le sol puis touchez l’écran pour poser la maison');
+
+        const controller = renderer.xr.getController(0);
+        controller.addEventListener('select', () => {
+          if (reticle.visible) {
+            baseAnchorPos.setFromMatrixPosition(reticle.matrix);
+            houseRoot.position.set(
+              baseAnchorPos.x,
+              baseAnchorPos.y + elevationOffset,
+              baseAnchorPos.z
+            );
+            isPlacedInAR = true;
+            showToast('Maison posée ! Marchez vers la porte pour entrer.');
+          }
+        });
+        scene.add(controller);
+
+        session.addEventListener('end', () => {
+          currentSession = null;
+          hitTestSourceRequested = false;
+          hitTestSource = null;
+          reticle.visible = false;
+          scene.background = new THREE.Color(0x0f172a);
+          grid.visible = true;
+          arBtn.textContent = 'Lancer la Réalité Augmentée';
+        });
+      } catch (err) {
+        console.error(err);
+        showToast('Impossible de démarrer la RA sur cet appareil');
+      }
+    });
+
+    // ─── Boucle de rendu ───────────────────────────────────────────
+    renderer.setAnimationLoop((timestamp, frame) => {
+      if (frame) {
+        const refSpace = renderer.xr.getReferenceSpace();
+        const session = renderer.xr.getSession();
+
+        if (!hitTestSourceRequested) {
+          session.requestReferenceSpace('viewer').then((viewerSpace) => {
+            session.requestHitTestSource({ space: viewerSpace }).then((source) => {
+              hitTestSource = source;
+            });
+          });
+          hitTestSourceRequested = true;
+        }
+
+        if (hitTestSource) {
+          const hits = frame.getHitTestResults(hitTestSource);
+          if (hits.length > 0) {
+            const pose = hits[0].getPose(refSpace);
+            reticle.visible = true;
+            reticle.matrix.fromArray(pose.transform.matrix);
+          } else {
+            reticle.visible = false;
+          }
+        }
+      } else {
+        controls.update();
+      }
+      renderer.render(scene, camera);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Charge la maison démo au démarrage
+    buildDemoHouse();
+  </script>
+</body>
+</html>
