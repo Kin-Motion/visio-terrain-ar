@@ -106,13 +106,14 @@
   </style>
 
   <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
-      }
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+      "fflate": "https://unpkg.com/fflate@0.8.2/esm/browser.js"
     }
-  </script>
+  }
+</script>
 </head>
 <body>
 
@@ -131,7 +132,7 @@
   <div id="panel">
     <div class="row">
       <label class="btn primary" for="file-input">Importer .OBJ / .GLB</label>
-      <input id="file-input" type="file" accept=".obj,.glb,.gltf" />
+      <input id="file-input" type="file" accept=".obj,.glb,.gltf,.fbx" />
       <button id="btn-demo" class="btn">Maison démo</button>
     </div>
 
@@ -179,6 +180,7 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
     // ─── Scène & Rendu ─────────────────────────────────────────────
     const container = document.getElementById('canvas-container');
@@ -313,6 +315,7 @@
     document.getElementById('btn-demo').addEventListener('click', buildDemoHouse);
 
     // ─── Import de fichier local (.obj / .glb / .gltf) ─────────────
+    // ─── Import de fichier local (.obj / .glb / .gltf / .fbx) ────
     document.getElementById('file-input').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -320,25 +323,50 @@
       const url = URL.createObjectURL(file);
 
       if (ext === 'obj') {
-        const loader = new OBJLoader();
-        loader.load(url, (obj) => {
-          setLoadedModel(obj, file.name);
-          URL.revokeObjectURL(url);
-        }, undefined, (err) => {
-          console.error(err);
-          showToast('Erreur de lecture du .obj');
-        });
+        new OBJLoader().load(
+          url,
+          (obj) => {
+            setLoadedModel(obj, file.name);
+            URL.revokeObjectURL(url);
+          },
+          undefined,
+          (err) => {
+            console.error(err);
+            URL.revokeObjectURL(url);
+            showToast('Erreur de lecture du .obj');
+          }
+        );
       } else if (ext === 'glb' || ext === 'gltf') {
-        const loader = new GLTFLoader();
-        loader.load(url, (gltf) => {
-          setLoadedModel(gltf.scene, file.name);
-          URL.revokeObjectURL(url);
-        }, undefined, (err) => {
-          console.error(err);
-          showToast('Erreur de lecture du .glb/.gltf');
-        });
+        new GLTFLoader().load(
+          url,
+          (gltf) => {
+            setLoadedModel(gltf.scene, file.name);
+            URL.revokeObjectURL(url);
+          },
+          undefined,
+          (err) => {
+            console.error(err);
+            URL.revokeObjectURL(url);
+            showToast('Erreur de lecture du .glb/.gltf');
+          }
+        );
+      } else if (ext === 'fbx') {
+        new FBXLoader().load(
+          url,
+          (fbx) => {
+            setLoadedModel(fbx, file.name);
+            URL.revokeObjectURL(url);
+          },
+          undefined,
+          (err) => {
+            console.error(err);
+            URL.revokeObjectURL(url);
+            showToast('Erreur de lecture du .fbx');
+          }
+        );
       } else {
-        showToast('Format non supporté (.obj, .glb, .gltf)');
+        URL.revokeObjectURL(url);
+        showToast('Format non supporté (.obj, .glb, .gltf, .fbx)');
       }
     });
 
