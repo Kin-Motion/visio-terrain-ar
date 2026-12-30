@@ -2,21 +2,21 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
   <title>Superposition PNG sur caméra</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 100%; height: 100%; overflow: hidden;
+      width: 100vw; height: 100dvh; overflow: hidden;
       background: #000; font-family: system-ui, sans-serif; color: #fff;
     }
     #cam {
-      position: fixed; inset: 0; width: 100%; height: 100%;
+      position: fixed; inset: 0; width: 100vw; height: 100dvh;
       object-fit: cover; z-index: 1;
     }
     #overlay {
-      position: fixed; inset: 0; width: 100%; height: 100%;
-      object-fit: cover; z-index: 2; pointer-events: none;
+      position: fixed; inset: 0; width: 100vw; height: 100dvh;
+      object-fit: contain; z-index: 2; pointer-events: none;
       opacity: 0.85;
       display: none;
     }
@@ -50,16 +50,17 @@
 
   <div id="hud">
     <div class="row">
-      <button id="btnCam">Activer caméra</button>
-      <label class="file-btn" for="filePng">Choisir PNG</label>
+      <button id="btnCam">Caméra</button>
+      <label class="file-btn" for="filePng">PNG</label>
       <input id="filePng" type="file" accept="image/png,image/*" />
+      <button id="btnFs">Plein écran</button>
     </div>
     <div class="row">
       <label for="opacity">Opacité</label>
       <input id="opacity" type="range" min="0" max="1" step="0.02" value="0.85" />
       <span id="opacityVal">85%</span>
     </div>
-    <div id="status">Activez la caméra puis choisissez votre PNG à vitres transparentes.</div>
+    <div id="status">Activez la caméra, chargez le PNG, puis touchez Plein écran.</div>
   </div>
 
   <script>
@@ -70,6 +71,7 @@
     const opacityVal = document.getElementById('opacityVal');
     const hud = document.getElementById('hud');
     const toggleBtn = document.getElementById('toggleHud');
+    const btnFs = document.getElementById('btnFs');
 
     document.getElementById('btnCam').addEventListener('click', async () => {
       try {
@@ -101,10 +103,33 @@
       opacityVal.textContent = Math.round(v * 100) + '%';
     });
 
+    function setHudVisible(visible) {
+      hud.style.display = visible ? 'grid' : 'none';
+      toggleBtn.textContent = visible ? 'Masquer contrôles' : 'Afficher contrôles';
+    }
+
     toggleBtn.addEventListener('click', () => {
-      const hidden = hud.style.display === 'none';
-      hud.style.display = hidden ? 'grid' : 'none';
-      toggleBtn.textContent = hidden ? 'Masquer contrôles' : 'Afficher contrôles';
+      setHudVisible(hud.style.display === 'none');
+    });
+
+    btnFs.addEventListener('click', async () => {
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+          setHudVisible(false);
+        } else {
+          await document.exitFullscreen();
+          setHudVisible(true);
+        }
+      } catch (err) {
+        statusEl.textContent = 'Plein écran refusé : ' + err.message;
+      }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+      const active = !!document.fullscreenElement;
+      btnFs.textContent = active ? 'Quitter plein écran' : 'Plein écran';
+      if (!active) setHudVisible(true);
     });
   </script>
 </body>
